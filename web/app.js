@@ -1,13 +1,14 @@
 import { receiveCast } from './cast-viewer.js';
 
 const scene = document.querySelector('a-scene');
+// The VR button requests motion permission inside the user's tap.
+scene.setAttribute('device-orientation-permission-ui', 'enabled', false);
 const fileInput = document.querySelector('#video-file');
 const video = document.querySelector('#test-media');
 const screen = document.querySelector('#screen');
 const surface = document.querySelector('#screen-surface');
 const idleScreen = document.querySelector('#screen-idle');
 const play = document.querySelector('#play');
-const enterVR = document.querySelector('#enter-vr');
 const stage = document.querySelector('#cinema-stage');
 const viewport = stage.querySelector('.scene');
 const fullscreen = document.querySelector('#fullscreen');
@@ -394,7 +395,7 @@ function selectSeat(destination) {
   const yaw = Math.atan2(x, z + 4.95);
   seatRig.setAttribute('position', { x: x + Math.sin(yaw) * 0.12, y: floor + 1.16, z: z + Math.cos(yaw) * 0.12 });
   seatRig.setAttribute('rotation', { x: 0, y: yaw * 180 / Math.PI, z: 0 });
-  if (!scene.is('vr-mode') && !stage.hasAttribute('data-cardboard') && !stage.hasAttribute('data-cinema-controls')) {
+  if (!scene.is('vr-mode') && !stage.hasAttribute('data-phone-vr') && !stage.hasAttribute('data-cinema-controls')) {
     const look = spectator.components['look-controls'];
     if (look) {
       look.yawObject.rotation.y = 0;
@@ -426,7 +427,7 @@ function revealFullscreenSeats() {
 }
 
 function framePreview() {
-  if (scene.is('vr-mode') || stage.hasAttribute('data-cardboard') || stage.hasAttribute('data-cinema-controls') || !viewport.clientWidth || !viewport.clientHeight) return;
+  if (scene.is('vr-mode') || stage.hasAttribute('data-phone-vr') || stage.hasAttribute('data-cinema-controls') || !viewport.clientWidth || !viewport.clientHeight) return;
   const aspect = viewport.clientWidth / viewport.clientHeight;
   const [x, , z] = seatLocations[currentSeat];
   const halfView = (2.75 + Math.abs(x) * 0.45) / (z + 5.07);
@@ -532,8 +533,10 @@ if (castCode) {
   window.addEventListener('pagehide', () => disconnectCast?.());
 }
 
-async function checkVR() {
+function initializeScene() {
   scene.setAttribute('xr-mode-ui', 'enabled', false);
+  // Look controls read the scene's permission component during their own initialization.
+  spectator.setAttribute('look-controls', 'magicWindowTrackingEnabled', false);
   setupCinemaMaterials();
   scene.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   updateLighting();
@@ -542,21 +545,6 @@ async function checkVR() {
   new ResizeObserver(framePreview).observe(viewport);
   scene.addEventListener('exit-vr', framePreview);
   updatePlay();
-  if (!window.isSecureContext || !navigator.xr) {
-    xrStatus.textContent = window.isSecureContext
-      ? 'Prévia 3D disponível. Arraste a cena para olhar ao redor.'
-      : 'Abra o cinema por HTTPS para entrar em VR no headset.';
-    return;
-  }
-  try {
-    const supported = await navigator.xr.isSessionSupported('immersive-vr');
-    enterVR.disabled = !supported;
-    xrStatus.textContent = supported
-      ? 'VR disponível. Sente-se de frente e clique em Entrar em VR.'
-      : 'Prévia 3D disponível. Arraste a cena para olhar ao redor.';
-  } catch {
-    xrStatus.textContent = 'Não foi possível verificar o suporte a VR.';
-  }
 }
 
 paintPoster();
@@ -586,8 +574,8 @@ for (const pointer of seatPointers) {
   pointer.addEventListener('raycaster-intersection-cleared', () => pointer.setAttribute('raycaster', 'lineOpacity', 0));
 }
 
-if (scene.hasLoaded) checkVR();
-else scene.addEventListener('loaded', checkVR, { once: true });
+if (scene.hasLoaded) initializeScene();
+else scene.addEventListener('loaded', initializeScene, { once: true });
 window.addEventListener('cinema-controls-closed', framePreview);
 
 window.addEventListener('load', () => {
@@ -667,11 +655,3 @@ if (document.fullscreenEnabled && stage.requestFullscreen) {
     revealFullscreenSeats();
   });
 }
-
-enterVR.addEventListener('click', async () => {
-  try {
-    await scene.enterVR();
-  } catch {
-    xrStatus.textContent = 'Não foi possível entrar em VR. Confira os óculos e o navegador.';
-  }
-});

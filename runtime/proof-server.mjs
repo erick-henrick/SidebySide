@@ -425,7 +425,7 @@ const server = createServer(async (req, res) => {
       res.end(await readFile(directory + 'proof.js'));
       return;
     }
-    if (url.pathname === '/vr-controls.js' || url.pathname === '/vr-controls.css' || url.pathname === '/cinema-connection.js' || url.pathname === '/live-cinema.js') {
+    if (url.pathname === '/vr-controls.js' || url.pathname === '/vr-controls.css' || url.pathname === '/phone-vr.js' || url.pathname === '/cinema-connection.js' || url.pathname === '/live-cinema.js') {
       const type = url.pathname.endsWith('.js') ? 'text/javascript' : 'text/css';
       res.writeHead(200, { 'Content-Type': type + '; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end(await readFile(directory + url.pathname.slice(1)));

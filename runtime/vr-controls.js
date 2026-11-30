@@ -1,3 +1,5 @@
+import { enterPhoneVR, registerPhoneTracking } from './phone-vr.js';
+
 export function mountCinemaControls({ command }) {
   const scene = document.querySelector('a-scene');
   const stage = document.querySelector('#cinema-stage');
@@ -6,7 +8,10 @@ export function mountCinemaControls({ command }) {
   const media = document.querySelector('#test-media');
   const dock = document.querySelector('#seat-panel');
   const dockArt = document.querySelector('#seat-panel-art');
-  const status = document.querySelector('#live-status');
+  const vrButton = document.querySelector('#enter-vr');
+  const vrButtonLabel = vrButton.querySelector('span');
+  const vrStatus = document.querySelector('#vr-entry-status');
+  const vrHelp = document.querySelector('#xr-status');
   const surfaces = new Map();
   let state = { items: [], current: null, playback: null, busy: false, notice: { at: 0 } };
   let open = false;
@@ -19,7 +24,9 @@ export function mountCinemaControls({ command }) {
   let message = '';
   let working = false;
   let gazeEnabled = false;
-  let cardboard = false;
+  let phoneVR = null;
+  let nativeVR = false;
+  let vrPending = false;
   let searchController;
   let panel;
   let launcher;
@@ -27,11 +34,6 @@ export function mountCinemaControls({ command }) {
   let gazeLatch = null;
   let gazeTarget = null;
   let gazeStarted = 0;
-  let stereo;
-  let originalRender;
-  let previousPixelRatio;
-  let previousFov;
-  let alreadyFullscreen = false;
   let lastNotice = 0;
   let polling = false;
   let desktopView = null;
@@ -44,13 +46,8 @@ export function mountCinemaControls({ command }) {
   openButton.addEventListener('click', () => setOpen(!open, true));
   stage.append(openButton);
 
-  const cardboardButton = document.createElement('button');
-  cardboardButton.type = 'button';
-  cardboardButton.id = 'cardboard-mode';
-  cardboardButton.className = 'button primary';
-  cardboardButton.innerHTML = '<svg class="icon" aria-hidden="true"><use href="/icons.svg#headset"/></svg>Entrar em VR';
-  cardboardButton.addEventListener('click', () => void toggleCardboard());
-  document.querySelector('.cinema-actions').append(cardboardButton);
+  vrButton.addEventListener('click', () => void toggleVR());
+  document.querySelector('#exit-phone-vr').addEventListener('click', () => void toggleVR());
 
   function clock(seconds) {
     if (!Number.isFinite(seconds)) return 'Ao vivo';
@@ -172,7 +169,7 @@ export function mountCinemaControls({ command }) {
     panel.setAttribute('visible', open);
     launcher?.setAttribute('visible', !open);
     launcher?.classList.toggle('cinema-interactive', !open);
-    if (!cardboard && !scene.xrSession) {
+    if (!phoneVR && !scene.xrSession) {
       const controls = camera.components['look-controls'];
       if (controls) {
         if (open) {
@@ -287,15 +284,17 @@ export function mountCinemaControls({ command }) {
     if (texture) texture.needsUpdate = true;
   }
 
+  function clearGazeTarget() {
+    gaze.setAttribute('visible', false);
+    gazeTarget?.emit('mouseleave', { cursorEl: gaze }, false);
+    gazeTarget = null;
+    gazeLatch = null;
+  }
+
   function setGaze(value) {
     gazeEnabled = value;
     document.querySelector('#seat-mouse').setAttribute('raycaster', 'enabled', !value && !scene.xrSession);
-    if (!value) {
-      gaze.setAttribute('visible', false);
-      gazeTarget?.emit('mouseleave', { cursorEl: gaze }, false);
-      gazeTarget = null;
-      gazeLatch = null;
-    }
+    if (!value) clearGazeTarget();
     render();
   }
 
@@ -330,7 +329,7 @@ export function mountCinemaControls({ command }) {
       () => document.querySelector('#next-seat').click(), document.querySelector('#next-seat').disabled);
     surface('light-down', -0.30, -0.265, 0.27, 0.085, 'Luz −', '', () => light(-10));
     surface('gaze', 0, -0.265, 0.27, 0.085, gazeEnabled ? 'Usar mouse' : 'Usar olhar', '',
-      () => setGaze(!gazeEnabled), cardboard);
+      () => setGaze(!gazeEnabled), Boolean(phoneVR));
     surface('light-up', 0.30, -0.265, 0.27, 0.085, 'Luz +', '', () => light(10));
     surface('skip', -0.225, -0.365, 0.42, 0.085, 'Pular anúncio', '',
       () => void run({ type: 'skip-ad' }));
@@ -449,11 +448,10 @@ export function mountCinemaControls({ command }) {
       if (view === 'details') renderDetails();
       if (view === 'options') renderOptions();
       surface('message', 0, -0.545, 0.87, 0.065, message || (gazeEnabled ? 'Olhe por um instante para selecionar' : 'Clique para selecionar'), '', null);
-      surface('close', 0, -0.63, 0.87, 0.075, cardboard ? 'Voltar ao filme' : 'Fechar controles', '',
+      const inVR = Boolean(phoneVR || scene.xrSession);
+      surface('close', 0, -0.63, 0.87, 0.075, inVR ? 'Voltar ao filme' : 'Fechar controles', '',
         () => setOpen(false));
-      if (cardboard) surface('exit-cardboard', 0, -0.72, 0.87, 0.065, 'Sair do Cardboard', '', () => void toggleCardboard());
-      else surface('enter-cardboard', 0, -0.72, 0.87, 0.065, 'Modo VR', '',
-        () => void toggleCardboard(), Boolean(scene.xrSession));
+      surface('vr', 0, -0.72, 0.87, 0.065, inVR ? 'Sair do VR' : 'Modo VR', '', () => void toggleVR(), vrButton.disabled);
     }
     for (const item of surfaces.values()) {
       if (!item.used) {
@@ -467,89 +465,60 @@ export function mountCinemaControls({ command }) {
     }
   }
 
-  function stopStereo() {
-    cardboard = false;
-    if (originalRender) scene.renderer.render = originalRender;
-    originalRender = null;
-    scene.renderer.setPixelRatio(previousPixelRatio);
-    camera.setAttribute('camera', 'fov', previousFov);
-    camera.setAttribute('look-controls', 'magicWindowTrackingEnabled', false);
-    stage.removeAttribute('data-cardboard');
-    cardboardButton.innerHTML = '<svg class="icon" aria-hidden="true"><use href="/icons.svg#headset"/></svg>Entrar em VR';
-    setGaze(false);
-    setOpen(false);
-    scene.resize();
+  function setVRStatus(text) {
+    vrStatus.textContent = text;
+    vrStatus.hidden = !text;
+    vrHelp.textContent = text;
   }
 
-  async function toggleCardboard() {
-    if (cardboard) {
-      stopStereo();
-      if (!alreadyFullscreen && document.fullscreenElement === stage) await document.exitFullscreen();
-      return;
-    }
+  async function prepareVR() {
+    registerPhoneTracking(AFRAME);
+    nativeVR = await (navigator.xr?.isSessionSupported('immersive-vr').catch(() => false) ?? false);
+    vrButton.disabled = false;
+    render();
+  }
+
+  async function toggleVR() {
+    if (vrPending || vrButton.disabled) return;
+    vrPending = true;
+    vrButton.disabled = true;
+    setVRStatus('');
     try {
-      if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
-        const permission = await DeviceOrientationEvent.requestPermission();
-        if (permission !== 'granted') throw new Error('Permita o movimento do celular para usar o Cardboard.');
-      }
-      alreadyFullscreen = document.fullscreenElement === stage;
-      // Some mobile and embedded browsers refuse native fullscreen. The fixed
-      // stage still provides a usable stereo view inside the browser viewport.
-      if (!alreadyFullscreen && stage.requestFullscreen) await stage.requestFullscreen().catch(() => {});
-      if (screen.orientation?.lock) await screen.orientation.lock('landscape').catch(() => {});
-      setOpen(false);
-      cardboard = true;
-      previousFov = camera.getAttribute('camera').fov;
-      previousPixelRatio = scene.renderer.getPixelRatio();
-      camera.setAttribute('camera', 'fov', 75);
-      camera.setAttribute('look-controls', 'magicWindowTrackingEnabled', true);
-      const permissionUI = scene.components['device-orientation-permission-ui'];
-      if (permissionUI) permissionUI.permissionGranted = true;
-      scene.emit('deviceorientationpermissiongranted');
-      scene.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-      stereo = new AFRAME.THREE.StereoCamera();
-      stereo.aspect = 0.5;
-      const renderer = scene.renderer;
-      const size = new AFRAME.THREE.Vector2();
-      const viewport = new AFRAME.THREE.Vector4();
-      const scissor = new AFRAME.THREE.Vector4();
-      originalRender = renderer.render;
-      renderer.render = function(renderScene, renderCamera) {
-        if (!cardboard || renderScene !== scene.object3D || renderCamera !== scene.camera || renderer.xr.isPresenting) {
-          return originalRender.call(renderer, renderScene, renderCamera);
+      if (phoneVR) {
+        const session = phoneVR;
+        phoneVR = null;
+        setGaze(false);
+        setOpen(false);
+        vrButtonLabel.textContent = 'Entrar em VR';
+        await session.stop();
+      } else if (scene.xrSession) {
+        await scene.exitVR();
+      } else {
+        setOpen(false);
+        if (nativeVR) {
+          await scene.enterVR();
+          if (!scene.xrSession) {
+            await scene.exitVR();
+            throw new Error('Não foi possível iniciar a sessão WebXR.');
+          }
+        } else {
+          phoneVR = await enterPhoneVR(scene, camera, stage);
+          if (!phoneVR) return;
+          vrButtonLabel.textContent = 'Sair do VR';
+          setGaze(true);
         }
-        renderScene.updateMatrixWorld();
-        renderCamera.updateMatrixWorld();
-        stereo.update(renderCamera);
-        renderer.getSize(size);
-        renderer.getViewport(viewport);
-        renderer.getScissor(scissor);
-        const previousScissor = renderer.getScissorTest();
-        const previousClear = renderer.autoClear;
-        renderer.autoClear = false;
-        renderer.setScissorTest(false);
-        renderer.clear();
-        renderer.setScissorTest(true);
-        const halfWidth = Math.floor(size.x / 2);
-        renderer.setViewport(0, 0, halfWidth, size.y);
-        renderer.setScissor(0, 0, halfWidth, size.y);
-        originalRender.call(renderer, renderScene, stereo.cameraL);
-        renderer.setViewport(halfWidth, 0, size.x - halfWidth, size.y);
-        renderer.setScissor(halfWidth, 0, size.x - halfWidth, size.y);
-        originalRender.call(renderer, renderScene, stereo.cameraR);
-        renderer.setViewport(viewport);
-        renderer.setScissor(scissor);
-        renderer.setScissorTest(previousScissor);
-        renderer.autoClear = previousClear;
-      };
-      stage.setAttribute('data-cardboard', '');
-      cardboardButton.textContent = 'Sair do VR';
-      setGaze(true);
-      setOpen(false);
-      scene.resize();
+      }
     } catch (error) {
-      if (cardboard) stopStereo();
-      status.textContent = error.message || 'Não foi possível abrir o modo Cardboard.';
+      if (nativeVR && !scene.xrSession && AFRAME.utils.device.isMobile() && window.DeviceOrientationEvent) {
+        nativeVR = false;
+        setVRStatus('O WebXR não abriu. Toque em Entrar em VR novamente para usar a tela do celular.');
+      } else {
+        setVRStatus(error.message || 'Não foi possível abrir o Modo VR.');
+      }
+    } finally {
+      vrPending = false;
+      vrButton.disabled = false;
+      render();
     }
   }
 
@@ -613,6 +582,10 @@ export function mountCinemaControls({ command }) {
     const direction = new AFRAME.THREE.Vector3();
     setInterval(() => {
       if (!gazeEnabled) return;
+      if (phoneVR && !phoneVR.landscape.matches) {
+        if (gazeTarget) clearGazeTarget();
+        return;
+      }
       scene.camera.getWorldPosition(eye);
       scene.camera.getWorldDirection(direction);
       gazeRay.set(eye, direction);
@@ -651,17 +624,24 @@ export function mountCinemaControls({ command }) {
     });
     new MutationObserver(() => { paintDock(); render(); })
       .observe(document.querySelector('#seat-number'), { childList: true, characterData: true, subtree: true });
-    new ResizeObserver(() => { if (cardboard) camera.setAttribute('camera', 'fov', 75); })
-      .observe(stage.querySelector('.scene'));
-    scene.addEventListener('enter-vr', () => { if (!scene.xrSession?.inputSources.length) setGaze(true); });
-    scene.addEventListener('exit-vr', () => setGaze(false));
+    scene.addEventListener('enter-vr', () => {
+      if (!scene.xrSession) return;
+      vrButtonLabel.textContent = 'Sair do VR';
+      setGaze(!Array.from(scene.xrSession.inputSources).some(source => source.targetRayMode === 'tracked-pointer'));
+    });
+    scene.addEventListener('exit-vr', () => {
+      if (phoneVR) return;
+      vrButtonLabel.textContent = 'Entrar em VR';
+      setGaze(false);
+      setOpen(false);
+    });
     document.addEventListener('fullscreenchange', () => {
-      if (cardboard && document.fullscreenElement !== stage) stopStereo();
+      if (phoneVR?.fullscreen && document.fullscreenElement !== stage) void toggleVR();
     });
     document.addEventListener('keydown', event => {
-      if (cardboard && event.key === 'Escape') {
+      if (phoneVR && event.key === 'Escape') {
         event.preventDefault();
-        void toggleCardboard();
+        void toggleVR();
         return;
       }
       if (!open || view !== 'search' || /INPUT|TEXTAREA/.test(event.target.tagName) || event.ctrlKey || event.metaKey || event.altKey) return;
@@ -678,7 +658,8 @@ export function mountCinemaControls({ command }) {
     void refresh();
     paintDock();
     document.querySelector('#seat-help').textContent =
-      'No Cardboard, mantenha o olhar em um botão para selecionar. Você também pode usar o mouse na prévia.';
+      'No Modo VR, mantenha o olhar em um botão para selecionar. Na prévia, você também pode usar o mouse.';
+    void prepareVR();
   }
 
   if (scene.hasLoaded) initialize();

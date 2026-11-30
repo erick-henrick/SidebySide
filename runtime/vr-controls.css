@@ -11,14 +11,14 @@
   font: 500 .75rem Inter,system-ui,sans-serif;
   backdrop-filter: blur(10px);
 }
-.cinema-stage[data-cardboard] .cinema-controls-button,
-.cinema-stage[data-cardboard] .fullscreen-button,
-.cinema-stage[data-cardboard] .connection-indicator,
-.cinema-stage[data-cardboard] .seat-preview { display: none; }
+.cinema-stage[data-phone-vr] .cinema-controls-button,
+.cinema-stage[data-phone-vr] .fullscreen-button,
+.cinema-stage[data-phone-vr] .connection-indicator,
+.cinema-stage[data-phone-vr] .seat-preview { display: none; }
 .cinema-stage[data-cinema-controls] .seat-preview { display: none; }
-.cinema-stage[data-cardboard] .a-canvas { touch-action: none; }
-body:has(.cinema-stage[data-cardboard]) { overflow: hidden; }
-.cinema-stage[data-cardboard] {
+.cinema-stage[data-phone-vr] .a-canvas { touch-action: none; }
+body:has(.cinema-stage[data-phone-vr]) { overflow: hidden; }
+.cinema-stage[data-phone-vr] {
   position: fixed;
   inset: 0;
   width: 100vw;
@@ -27,8 +27,25 @@ body:has(.cinema-stage[data-cardboard]) { overflow: hidden; }
   border: 0;
   border-radius: 0;
 }
-.cinema-stage[data-cardboard] .scene {
+.cinema-stage[data-phone-vr] .scene {
   height: 100%;
+  min-height: 0;
   max-height: none;
   aspect-ratio: auto;
+}
+.phone-vr-rotate { display: none; }
+#vr-entry-status { margin: 0 0 16px; color: var(--muted); font-size: .875rem; }
+@media (orientation: portrait) {
+  .cinema-stage[data-phone-vr] .scene { visibility: hidden; }
+  .cinema-stage[data-phone-vr] .phone-vr-rotate {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    padding: 16px;
+    text-align: center;
+  }
 }
