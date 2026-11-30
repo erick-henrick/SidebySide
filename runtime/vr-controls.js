@@ -604,7 +604,7 @@ export function mountCinemaControls({ command }) {
     gaze.id = 'cinema-gaze';
     gaze.setAttribute('position', '0 0 -0.6');
     gaze.setAttribute('geometry', 'primitive: ring; radiusInner: 0.004; radiusOuter: 0.006');
-    gaze.setAttribute('material', 'color: #f0dfff; shader: flat; depthTest: false; opacity: 0.95');
+    gaze.setAttribute('material', 'color: #c8c8c8; shader: flat; depthTest: false; transparent: true; opacity: 0.8');
     gaze.setAttribute('visible', false);
     camera.append(gaze);
     const gazeRay = new AFRAME.THREE.Raycaster();
