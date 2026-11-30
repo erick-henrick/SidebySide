@@ -452,7 +452,7 @@ export function mountCinemaControls({ command }) {
       surface('close', 0, -0.63, 0.87, 0.075, cardboard ? 'Voltar ao filme' : 'Fechar controles', '',
         () => setOpen(false));
       if (cardboard) surface('exit-cardboard', 0, -0.72, 0.87, 0.065, 'Sair do Cardboard', '', () => void toggleCardboard());
-      else surface('enter-cardboard', 0, -0.72, 0.87, 0.065, 'Modo Cardboard', '',
+      else surface('enter-cardboard', 0, -0.72, 0.87, 0.065, 'Modo VR', '',
         () => void toggleCardboard(), Boolean(scene.xrSession));
     }
     for (const item of surfaces.values()) {
