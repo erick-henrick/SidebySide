@@ -1,4 +1,8 @@
-const liveDelayMs = 1600;
+const liveDelaySeconds = 4;
+const minBufferSeconds = 1.25;
+const driftToleranceSeconds = 0.4;
+const recoveryDriftSeconds = 2;
+const recoveryIntervalMs = 12000;
 
 export function connectLiveCinema({ media, screen, poster, join, sound, status }) {
   let player;
@@ -52,36 +56,63 @@ export function connectLiveCinema({ media, screen, poster, join, sound, status }
     }
   }
 
+  function bufferedAhead(position) {
+    const { buffered } = media;
+    for (let i = 0; i < buffered.length; i++) {
+      const end = buffered.end(i);
+      if (position >= buffered.start(i) && position < end) return end - position;
+    }
+    return 0;
+  }
+
+  function startBufferedPlayback() {
+    if (local || !started || !media.paused) return;
+    if (player && bufferedAhead(media.currentTime) < minBufferSeconds) return;
+    void media.play().catch(() => {});
+  }
+
   function syncLiveTimeline() {
     if (!player || local || media.paused || media.seeking) return;
     const now = performance.now();
-    if (now - lastSyncAt < 200) return;
+    if (now - lastSyncAt < 500) return;
     lastSyncAt = now;
     if (now >= nextClockRead) void readClock(now);
     const capturedAt = player.playingDate?.getTime();
     if (!clock || !Number.isFinite(capturedAt)) return;
 
-    const target = clock.serverTime + (now - clock.receivedAt) - liveDelayMs;
+    const delay = Math.max(liveDelaySeconds, player.targetLatency ?? 0);
+    const target = clock.serverTime + (now - clock.receivedAt) - delay * 1000;
     const difference = (target - capturedAt) / 1000;
     media.dataset.liveDriftMs = String(Math.round(difference));
-    const seekTo = media.currentTime + difference;
-    if (Math.abs(difference) > 0.28 && now - lastSeekAt > 3000) {
-      for (let i = 0; i < media.buffered.length; i++) {
-        if (seekTo < media.buffered.start(i) + 0.05 || seekTo > media.buffered.end(i) - 0.25) continue;
-        lastSeekAt = now;
-        media.playbackRate = 1;
-        media.currentTime = seekTo;
-        return;
-      }
+    if (media.readyState < HTMLMediaElement.HAVE_FUTURE_DATA ||
+        bufferedAhead(media.currentTime) < minBufferSeconds) {
+      media.playbackRate = 1;
+      return;
     }
-    media.playbackRate = Math.abs(difference) < 0.07
-      ? 1 : 1 + Math.max(-0.04, Math.min(0.04, difference * 0.3));
+
+    const seekTo = media.currentTime + difference;
+    if (difference > recoveryDriftSeconds && now - lastSeekAt >= recoveryIntervalMs &&
+        bufferedAhead(seekTo) >= minBufferSeconds) {
+      lastSeekAt = now;
+      media.playbackRate = 1;
+      media.currentTime = seekTo;
+      return;
+    }
+
+    const driftOutsideTolerance = Math.max(0, Math.abs(difference) - driftToleranceSeconds);
+    media.playbackRate = 1 + Math.sign(difference) * Math.min(0.02, driftOutsideTolerance * 0.025);
   }
 
   function ensureConnected() {
     if (started || local || Date.now() < retryAt) return;
     if (window.Hls?.isSupported()) {
-      player = new Hls({ liveSyncDuration: liveDelayMs / 1000, liveMaxLatencyDuration: 8 });
+      media.autoplay = false;
+      player = new Hls({
+        liveSyncDuration: liveDelaySeconds,
+        liveSyncMode: 'buffered',
+        maxLiveSyncPlaybackRate: 1,
+      });
+      player.on(Hls.Events.BUFFER_APPENDED, startBufferedPlayback);
       player.on(Hls.Events.ERROR, (_event, error) => {
         if (!error.fatal) return;
         player.destroy();
@@ -118,9 +149,12 @@ export function connectLiveCinema({ media, screen, poster, join, sound, status }
   });
   media.addEventListener('volumechange', paintSound);
   media.addEventListener('playing', updateScreen);
+  media.addEventListener('waiting', () => {
+    if (player && !local) media.playbackRate = 1;
+  });
   media.addEventListener('timeupdate', syncLiveTimeline);
   media.addEventListener('loadeddata', () => {
-    if (!local && started && media.paused) void media.play().catch(() => {});
+    startBufferedPlayback();
     updateScreen();
   });
   window.addEventListener('cinema-session-state', event => {
