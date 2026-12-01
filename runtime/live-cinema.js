@@ -1,4 +1,4 @@
-const liveDelaySeconds = 4;
+const liveDelaySeconds = 3.2;
 const minBufferSeconds = 1.25;
 const driftToleranceSeconds = 0.4;
 const recoveryDriftSeconds = 2;
